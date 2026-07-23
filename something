@@ -1,0 +1,73 @@
+pip install langchain langchain-community langchain-chroma langchain-huggingface
+
+Step 1: Chunk, Embed, and Save (Locally)
+
+from langchain_community.document_loaders import TextLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_chroma import Chroma
+
+# 1. Load your local file
+loader = TextLoader("knowledge_base.txt")
+documents = loader.load()
+
+# 2. Chop into small chunks
+text_splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=50)
+chunks = text_splitter.split_documents(documents)
+
+# 3. Use a high-quality local HuggingFace embedding model
+# This downloads once to your machine, then runs 100% offline
+local_embeddings = HuggingFaceEmbeddings(model_name="BAAI/bge-small-en-v1.5")
+
+# 4. Turn text into vectors and save to a folder
+print("Embedding text locally...")
+db = Chroma.from_documents(
+    documents=chunks,
+    embedding=local_embeddings,
+    persist_directory="./my_local_db"
+)
+print("Done! Vectors saved to './my_local_db'")
+
+
+step 2 : giving context to the llm 
+
+from langchain_chroma import Chroma
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_community.llms import Ollama
+
+# 1. Connect back to your saved local database
+local_embeddings = HuggingFaceEmbeddings(model_name="BAAI/bge-small-en-v1.5")
+db = Chroma(persist_directory="./my_local_db", embedding_function=local_embeddings)
+
+# 2. Ask a question
+user_question = "How do I fix a leaking pipe according to the document?"
+
+# 3. SEARCH: Pull the top 2 closest chunks matching the question
+print("Searching local database for context...")
+matching_docs = db.similarity_search(user_question, k=2)
+
+# Extract just the raw text from those chunks and glue them together
+retrieved_context = "\n---\n".join([doc.page_content for doc in matching_docs])
+
+# 4. THE PROMPT: Construct the prompt by injecting the context
+custom_prompt = f"""
+You are a helpful local AI assistant. Answer the user's question using ONLY the provided context. 
+If you do not know the answer based on the context, say "I cannot find that in the local database."
+
+CONTEXT:
+{retrieved_context}
+
+USER QUESTION: 
+{user_question}
+
+ANSWER:
+"""
+
+# 5. GENERATE: Feed the prompt into your local Ollama LLM
+print("Sending prompt to local LLM...")
+local_llm = Ollama(model="llama3.2")
+response = local_llm.invoke(custom_prompt)
+
+print("\n--- AI Response ---")
+print(response)
+
